@@ -127,7 +127,14 @@ func Init(ctx context.Context) (*App, error) {
 		return nil, fmt.Errorf("app: install logger: %w", err)
 	}
 	if cfg.UseDatabase {
-		cfg.Database.Logger = log
+		cfg.Database.Logger, err = logger.New(logger.Config{
+			Level:   cfg.Database.LogLevel,
+			File:    cfg.Logger.File,
+			Console: true,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("app: create database logger: %w", err)
+		}
 	}
 
 	result := &App{Config: cfg, Logger: log}
