@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.11 (2026-12-01)
+
+- feat(config): add database and redis options to config ([2d8ab6f](https://github.com/naushadnizarali/dev-modules/commit/2d8ab6fc680b86181a6f1fa91d5397a6da219b91))
+
 ## v1.0.10 (2026-11-20)
 
 - refactor(app): rename AppInit to Init for clarity ([32ac4f5](https://github.com/naushadnizarali/dev-modules/commit/32ac4f5332d3792ad5f21774f13b3ecb2264fdaf))
