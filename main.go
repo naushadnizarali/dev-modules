@@ -52,22 +52,6 @@ func run() error {
 		logger.Error("configure authentication: %v", err)
 		return err
 	}
-	rateLimit, err := middleware.RateLimit(middleware.RateLimitConfig{
-		Redis:  services.Redis,
-		Limit:  services.Config.Redis.RateLimitCount,
-		Window: time.Minute,
-		Prefix: services.Config.Redis.ClientName,
-		Skip:   skipHealth,
-		Key: func(r *http.Request) string {
-			subject, _ := auth.StringClaim(r.Context(), "sub")
-			return subject
-		},
-	})
-	if err != nil {
-		logger.Error("configure rate limiting: %v", err)
-		return err
-	}
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -78,7 +62,26 @@ func run() error {
 		_, _ = w.Write([]byte(subject))
 	})
 
-	handler := authenticate(rateLimit(mux))
+	var handler http.Handler = mux
+	if services.Config.UseRedis {
+		rateLimit, err := middleware.RateLimit(middleware.RateLimitConfig{
+			Redis:  services.Redis,
+			Limit:  services.Config.Redis.RateLimitCount,
+			Window: time.Minute,
+			Prefix: services.Config.Redis.ClientName,
+			Skip:   skipHealth,
+			Key: func(r *http.Request) string {
+				subject, _ := auth.StringClaim(r.Context(), "sub")
+				return subject
+			},
+		})
+		if err != nil {
+			logger.Error("configure rate limiting: %v", err)
+			return err
+		}
+		handler = rateLimit(handler)
+	}
+	handler = authenticate(handler)
 	handler = middleware.RequestLog(middleware.RequestLogConfig{Logger: services.Logger})(handler)
 	server := &http.Server{
 		Addr:              services.Config.HTTPAddr,

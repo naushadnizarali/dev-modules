@@ -36,6 +36,8 @@ type Config struct {
 	JWTIssuer   string
 	JWTAudience []string
 	JWTTTL      time.Duration
+	UseDatabase bool
+	UseRedis    bool
 	Logger      logger.Config
 	Database    database.Config
 	Redis       moduleredis.Config
@@ -51,7 +53,7 @@ type App struct {
 	closeErr  error
 }
 
-func parseConfig() (Config, error) {
+func parseConfig() Config {
 	cfg := Config{
 		Env:         utils.GetEnv("APP_ENV", "development"),
 		Production:  utils.GetBool("PRODUCTION", false),
@@ -66,6 +68,8 @@ func parseConfig() (Config, error) {
 		JWTIssuer:   utils.GetEnv("JWT_ISSUER", "dev-modules"),
 		JWTAudience: utils.SplitCSV(utils.GetEnv("JWT_AUDIENCE", "dev-modules-api")),
 		JWTTTL:      utils.GetDuration("JWT_TTL", 15*time.Minute),
+		UseDatabase: utils.GetBool("USE_DATABASE", true),
+		UseRedis:    utils.GetBool("USE_REDIS", true),
 	}
 	if !strings.Contains(cfg.HTTPAddr, ":") {
 		cfg.HTTPAddr = ":" + cfg.HTTPAddr
@@ -97,11 +101,13 @@ func parseConfig() (Config, error) {
 	} else {
 		cfg.Redis.URL = endpoint
 	}
-	return cfg, nil
+	return cfg
 }
 
 // Init loads an optional .env file from the working directory (existing
-// environment variables take precedence), then opens and verifies both services.
+// environment variables take precedence), then opens and verifies the enabled
+// services. USE_DATABASE and USE_REDIS default to true. Disabled services have
+// nil clients.
 // It installs the logger for logger.Log and zap.L(). It does not start a server
 // or require JWT configuration. The caller controls cancellation through ctx.
 func Init(ctx context.Context) (*App, error) {
@@ -111,30 +117,38 @@ func Init(ctx context.Context) (*App, error) {
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("app: load .env: %w", err)
 	}
-	cfg, err := parseConfig()
-	if err != nil {
-		return nil, fmt.Errorf("app: parse config: %w", err)
-	}
+	cfg := parseConfig()
 
-	err = logger.Init(cfg.Logger)
+	log, err := logger.New(cfg.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("app: create logger: %w", err)
 	}
-	log := zap.L()
-	cfg.Database.Logger = log
+	if err := logger.SetGlobal(log); err != nil {
+		return nil, fmt.Errorf("app: install logger: %w", err)
+	}
+	if cfg.UseDatabase {
+		cfg.Database.Logger = log
+	}
+
 	result := &App{Config: cfg, Logger: log}
 	startupCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	result.DB, err = database.Open(startupCtx, cfg.Database)
-	if err != nil {
-		_ = result.Close()
-		return nil, fmt.Errorf("app: open database: %w", err)
+
+	if cfg.UseDatabase {
+		result.DB, err = database.Open(startupCtx, cfg.Database)
+		if err != nil {
+			_ = result.Close()
+			return nil, fmt.Errorf("app: open database: %w", err)
+		}
 	}
-	result.Redis, err = moduleredis.Open(startupCtx, cfg.Redis)
-	if err != nil {
-		_ = result.Close()
-		return nil, fmt.Errorf("app: open Redis: %w", err)
+	if cfg.UseRedis {
+		result.Redis, err = moduleredis.Open(startupCtx, cfg.Redis)
+		if err != nil {
+			_ = result.Close()
+			return nil, fmt.Errorf("app: open Redis: %w", err)
+		}
 	}
+
 	return result, nil
 }
 
